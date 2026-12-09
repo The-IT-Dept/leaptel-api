@@ -77,9 +77,10 @@ func parseFakeOutage(raw []byte) (fakeOutage, error) {
 
 var errNoOutageID = errors.New("a record needs an outage_id")
 
-// outageFixtures is every fixture record by id. A record's own file wins over
-// its copy in a page.
-var outageFixtures = loadOutageFixtures()
+// outageFixtures is every fixture record by id, loaded on first use (never,
+// with -outage-fixtures=false). A record's own file wins over its copy in a
+// page.
+var outageFixtures = sync.OnceValue(loadOutageFixtures)
 
 func loadOutageFixtures() map[int]fakeOutage {
 	out := map[int]fakeOutage{}
@@ -134,16 +135,22 @@ func loadOutageFixtures() map[int]fakeOutage {
 
 // --- state ---
 
-// outage is the record with id: one added in dev, else a fixture.
+// outage is the record with id: one added in dev or through the control
+// API, else a fixture (when they're served).
 func (s *state) outage(id int) (fakeOutage, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.outageLocked(id)
+}
+
+// outageLocked is outage for a caller holding s.mu.
+func (s *state) outageLocked(id int) (fakeOutage, bool) {
 	if raw, ok := s.outages[id]; ok {
 		if fo, err := parseFakeOutage(raw); err == nil {
 			return fo, true
 		}
 	}
-	fo, ok := outageFixtures[id]
+	fo, ok := s.fixtures[id]
 	return fo, ok
 }
 
@@ -152,8 +159,8 @@ func (s *state) outage(id int) (fakeOutage, bool) {
 func (s *state) allOutages(svc int) ([]fakeOutage, map[int]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	byID := make(map[int]fakeOutage, len(outageFixtures)+len(s.outages))
-	for id, fo := range outageFixtures {
+	byID := make(map[int]fakeOutage, len(s.fixtures)+len(s.outages))
+	for id, fo := range s.fixtures {
 		byID[id] = fo
 	}
 	for _, raw := range s.outages {
@@ -176,7 +183,7 @@ func (s *state) putOutage(fo fakeOutage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.outages[fo.id] = fo.raw
-	s.save()
+	s.markDirty()
 }
 
 func (s *state) attachOutage(svc, id int) {
@@ -184,8 +191,81 @@ func (s *state) attachOutage(svc, id int) {
 	defer s.mu.Unlock()
 	if !slices.Contains(s.outageLinks[svc], id) {
 		s.outageLinks[svc] = append(s.outageLinks[svc], id)
-		s.save()
+		s.markDirty()
 	}
+}
+
+// detachOutage takes outage id off service svc's list.
+func (s *state) detachOutage(svc, id int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	links := s.outageLinks[svc]
+	if i := slices.Index(links, id); i >= 0 {
+		links = slices.Delete(links, i, i+1)
+		if len(links) == 0 {
+			delete(s.outageLinks, svc)
+		} else {
+			s.outageLinks[svc] = links
+		}
+		s.markDirty()
+	}
+}
+
+// allocateOutageID is a new outage id: above every id held (the fixtures
+// included, when served), the floor, and every id handed out before (the
+// counter is saved, so ids stay monotonic across restarts). Caller holds
+// s.mu.
+func (s *state) allocateOutageID() int {
+	top := max(s.nextOutageID, s.outageIDFloor)
+	for id := range s.outages {
+		top = max(top, id)
+	}
+	for id := range s.fixtures {
+		top = max(top, id)
+	}
+	s.nextOutageID = top + 1
+	s.markDirty()
+	return s.nextOutageID
+}
+
+// createOutage stores rec (a JSON object) as a new record under a fresh id.
+func (s *state) createOutage(rec map[string]any) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.allocateOutageID()
+	fo, err := outageFromMap(rec, id)
+	if err != nil {
+		return 0, err
+	}
+	s.outages[id] = fo.raw
+	return id, nil
+}
+
+// replaceOutage replaces a stored record (not a fixture), keeping its id.
+// False: no such stored record.
+func (s *state) replaceOutage(id int, rec map[string]any) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.outages[id]; !ok {
+		return false, nil
+	}
+	fo, err := outageFromMap(rec, id)
+	if err != nil {
+		return true, err
+	}
+	s.outages[id] = fo.raw
+	s.markDirty()
+	return true, nil
+}
+
+// outageFromMap is rec as a record with outage_id id.
+func outageFromMap(rec map[string]any, id int) (fakeOutage, error) {
+	rec["outage_id"] = id
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return fakeOutage{}, err
+	}
+	return parseFakeOutage(raw)
 }
 
 // --- rendering ---

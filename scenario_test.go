@@ -82,7 +82,8 @@ func TestFakeScenarioRoute(t *testing.T) {
 	}
 
 	// The scenario is part of the saved state.
-	again := loadState(srv.state.stateFile)
+	srv.state.flush()
+	again := loadState(srv.state.stateFile, 0)
 	if again.scenario(svc) != "refused" {
 		t.Fatalf("after a restart: %q", again.scenario(svc))
 	}

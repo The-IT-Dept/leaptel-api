@@ -16,13 +16,13 @@ var catalogFS embed.FS
 // catalogue for the carrier and access technology asked for, so the
 // automatic tests run end to end locally with dev credentials. With proxy
 // set (-proxy-catalog), or for a technology it has no catalogue for, it asks
-// the real upstream with the caller's own Basic Auth, as before.
-func assuranceCatalog(proxy bool) http.HandlerFunc {
+// the real upstream through upstream (cached per carrier and technology).
+func assuranceCatalog(proxy bool, upstream http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		body, err := catalogFS.ReadFile("fixtures/catalog/" + q.Get("carrier") + "-" + q.Get("access_technology") + ".json")
 		if proxy || err != nil {
-			proxyUpstream(w, r)
+			upstream(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

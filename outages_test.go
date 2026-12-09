@@ -73,13 +73,13 @@ func ids(p leaptel.OutagesPage) []int {
 
 func TestFakeOutageFixturesLoad(t *testing.T) {
 	for _, id := range []int{140236, 129126, 164915, 164914, 133939, 165277, 165406, 145118, 98112, 131557, 163595, 47099, 34707, 4551, 165408} {
-		if _, ok := outageFixtures[id]; !ok {
+		if _, ok := outageFixtures()[id]; !ok {
 			t.Errorf("fixture record %d not loaded", id)
 		}
 	}
 	// The detail copy wins over the national page's copy of the same record.
 	var o leaptel.Outage
-	if err := json.Unmarshal(outageFixtures[165406].raw, &o); err != nil || len(o.Updates) == 0 {
+	if err := json.Unmarshal(outageFixtures()[165406].raw, &o); err != nil || len(o.Updates) == 0 {
 		t.Fatalf("165406: %+v %v", o, err)
 	}
 }
@@ -89,7 +89,7 @@ func TestFakeOutagesPagesNewestFirst(t *testing.T) {
 	for i := 1; i <= 60; i++ {
 		mustPost(t, url+"/outages", fmt.Sprintf(`{"outage_id":%d,"type_id":2,"provider":"nbn_direct","start_time":"2026-12-01 13:00:00","finis_time":"2026-12-01 19:00:00","outage_updates":[]}`, 9100000+i))
 	}
-	total := len(outageFixtures) + 60
+	total := len(outageFixtures()) + 60
 	st, _, b := get(t, url+"/outages?sort_by=outage_id&sort_order=desc")
 	if st != http.StatusOK {
 		t.Fatalf("page 1: %d %s", st, b)
@@ -330,7 +330,8 @@ func TestFakeOutagesThroughClient(t *testing.T) {
 
 func TestFakeDevOutagesPersist(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "state.json")
-	ts := httptest.NewServer(newFakeServer(file).routes())
+	first := newFakeServer(file)
+	ts := httptest.NewServer(first.routes())
 	mustPost(t, ts.URL+"/outages", `{"outage_id":9300001,"type_id":2,"provider":"nbn_direct","provider_outage_id":"CRQ000000000001","start_time":"2026-12-01 13:00:00","finis_time":"2026-12-01 19:00:00","scope":{"service":[3001]}}`)
 	mustPost(t, ts.URL+"/outages", `{"outage_id":164915,"type_id":2,"provider":"nbn_direct","start_time":"2026-12-02 13:00:00"}`) // replaces the fixture
 	mustPost(t, ts.URL+"/services/3002/outages", `{"outage_id":9300001}`)
@@ -341,6 +342,7 @@ func TestFakeDevOutagesPersist(t *testing.T) {
 		t.Fatalf("not JSON: %d %s", st, b)
 	}
 	ts.Close()
+	first.state.flush()
 
 	ts = httptest.NewServer(newFakeServer(file).routes())
 	defer ts.Close()

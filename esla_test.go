@@ -201,6 +201,7 @@ func TestFakeLeaptelLoadsOldState(t *testing.T) {
 	if _, _, err := c.ModifyESLA(3001, "enhanced-12-24-7"); err != nil {
 		t.Fatal(err)
 	}
+	srv.state.flush()
 	b, _ := os.ReadFile(file)
 	if !bytes.Contains(b, []byte(`"nbn_esla": "Standard"`)) || !bytes.Contains(b, []byte(`"ESLA": "enhanced-12-24-7"`)) {
 		t.Fatalf("state file after a change:\n%s", b)

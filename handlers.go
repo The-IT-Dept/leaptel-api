@@ -13,13 +13,51 @@ import (
 
 type fakeServer struct {
 	state *state
+	opts  options
+	up    *upstream
 	// proxyCatalog asks the real upstream for the assurance catalogue
 	// rather than serving the embedded one (-proxy-catalog).
 	proxyCatalog bool
 }
 
+// newFakeServer is the fake with today's dev defaults.
 func newFakeServer(stateFile string) *fakeServer {
-	return &fakeServer{state: loadState(stateFile)}
+	return newFakeServerWith(devOptions(stateFile))
+}
+
+func newFakeServerWith(o options) *fakeServer {
+	if o.now == nil {
+		o.now = time.Now
+	}
+	st := loadState(o.stateFile, o.idBase)
+	st.now = o.now
+	st.strict = o.strict
+	st.timing = o.timing
+	st.outageIDFloor = o.outageIDFloor
+	if o.outageFixtures {
+		st.fixtures = outageFixtures()
+	}
+	uc := o.upstream
+	if uc.Now == nil {
+		uc.Now = o.now
+	}
+	// Every qualification the upstream answers is summarised for the
+	// location's completion (sq.go).
+	if hook := uc.OnSQ; hook != nil {
+		uc.OnSQ = func(loc string, body json.RawMessage) { st.recordSQ(loc, body); hook(loc, body) }
+	} else {
+		uc.OnSQ = st.recordSQ
+	}
+	// The day's upstream count survives a restart.
+	if uc.Day == "" {
+		uc.Day, uc.Today = st.upstreamCount()
+	}
+	if hook := uc.OnCount; hook != nil {
+		uc.OnCount = func(day string, today int) { st.recordUpstreamCount(day, today); hook(day, today) }
+	} else {
+		uc.OnCount = st.recordUpstreamCount
+	}
+	return &fakeServer{state: st, opts: o, up: newUpstream(uc), proxyCatalog: o.proxyCatalog}
 }
 
 // requireAuth rejects requests without a Basic Auth header. We don't
@@ -122,6 +160,9 @@ func (s *fakeServer) createOrder(w http.ResponseWriter, r *http.Request) {
 		COAT:             r.FormValue("coat"),
 		AVCID:            r.FormValue("avc_id"),
 		ESLA:             r.FormValue("esla"),
+		Layer2:           r.FormValue("layer_2"),
+		LVCID:            r.FormValue("lvc_id"),
+		LVCCTag:          r.FormValue("lvc_c_tag"),
 	}
 	o := s.state.createOrder(p)
 	slog.Info("fake created order", "order_id", o.OrderID, "service_id", o.ServiceID, "customer_id", o.CustomerID, "location_id", o.LocationID)
@@ -307,12 +348,17 @@ func (s *fakeServer) cancelService(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid service id"})
 		return
 	}
-	if !s.state.cancelService(id) {
+	o, ok, err := s.state.createCancelOrder(id)
+	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "service not found"})
 		return
 	}
-	slog.Info("fake cancelled service", "service_id", id)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	slog.Info("fake cancel order", "service_id", id, "order_id", o.OrderID)
+	writeJSON(w, http.StatusOK, map[string]any{"order_id": o.OrderID, "order_action": "cancel", "order_date": o.StartDate})
 }
 
 // POST /services/{id}/cease — dev-only churn trigger (not a real leaptel
@@ -453,6 +499,10 @@ func (s *fakeServer) startAssuranceTest(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart body"})
 		return
 	}
+	if s.opts.strict && !s.state.hasService(serviceID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "service not found"})
+		return
+	}
 	testNumber, _ := strconv.Atoi(r.FormValue("test_number"))
 	if testNumber == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "test_number is required"})
@@ -470,9 +520,9 @@ func (s *fakeServer) startAssuranceTest(w http.ResponseWriter, r *http.Request) 
 	if hasFixture(testNumber) {
 		behaviour = "sync"
 	}
-	run := s.state.createAssuranceRun(serviceID, testNumber, behaviour)
-	slog.Info("fake started assurance test", "service_id", serviceID, "test_number", testNumber, "behaviour", behaviour, "test_id", run.TestID)
-	writeJSON(w, http.StatusOK, run.Response)
+	testID, resp := s.state.createAssuranceRun(serviceID, testNumber, behaviour)
+	slog.Info("fake started assurance test", "service_id", serviceID, "test_number", testNumber, "behaviour", behaviour, "test_id", testID)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // POST /services/{id}/set-assurance-scenario (form scenario=; dev only): how
@@ -503,12 +553,12 @@ func (s *fakeServer) getAssuranceTest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid test id"})
 		return
 	}
-	run, ok := s.state.getAssuranceRun(testID)
+	resp, ok := s.state.getAssuranceRun(testID)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "test not found"})
 		return
 	}
-	writeJSON(w, http.StatusOK, run.Response)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // GET /services/{id}/assurance-tests-history?page=N

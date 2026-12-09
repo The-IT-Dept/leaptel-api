@@ -1,0 +1,60 @@
+{
+  "_note": "Synthetic FTTN qualification in the upstream's shape: example address, synthetic ids. Not embedded; read by the completion tests.",
+  "addresses": {
+    "nbn": [
+      {
+        "id": "LOC000000000012",
+        "lotNumber": "",
+        "roadNumber1": "1",
+        "roadName": "EXAMPLE",
+        "roadTypeCode": "ST",
+        "postcode": "2000",
+        "localityName": "SAMPLETOWN",
+        "stateTerritoryCode": "NSW",
+        "formattedAddress": "1 Example St, Sampletown, NSW",
+        "display_address": "1 EXAMPLE ST SAMPLETOWN NSW 2000 ",
+        "address_id": "LOC000000000012",
+        "location_id": "LOC000000000012",
+        "access_technology": "Fibre To The Node",
+        "alternate_technology": "Fibre",
+        "CopperPairRecord": [
+          {
+            "CopperPairID": "CPI000000000012",
+            "NBNServiceStatus": "Line In Use",
+            "Churn": 1,
+            "NetworkCoExist": 0,
+            "UpstreamLowerRate": 38,
+            "UpstreamUpperRate": 40,
+            "DownstreamLowerRate": 95,
+            "DownstreamUpperRate": 100
+          }
+        ],
+        "csa_id": "CSA000000000012",
+        "NBNPortRecord": "",
+        "region": "Urban",
+        "servicable": true,
+        "serviceability_status": "Serviceable",
+        "service_type": "FTTN",
+        "service_type_description": "Fibre to the Node/Building",
+        "service_class": "13",
+        "service_class_description": "Serviceable. No shortfall.",
+        "speed_tiers_supported": "Home Fast;",
+        "max_download_speed": 100,
+        "max_upload_speed": 40,
+        "ntd_type": "",
+        "access_type": "NCAS",
+        "vdsl": 1,
+        "book_appointment": 0,
+        "development_charge": 0,
+        "poi": {
+          "poi_identifier": "2SMP",
+          "poi_name": "Sampletown",
+          "poi_state": "NSW",
+          "csa_identifier": "CSA000000000012",
+          "csa_name": "Sampletown CSA",
+          "csa_premises": 12000
+        }
+      }
+    ]
+  }
+}
